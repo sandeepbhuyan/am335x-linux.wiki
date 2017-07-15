@@ -1,0 +1,104 @@
+Welcome to the TI-BEAGLE BONE BLACK wiki!
+Linux boot sequence for uncompressed Kernel image
+
+Assumptions:
+
+    Processor in ARM family
+    Wherever branching takes place, most expected route is considered
+    SoC in OMAP family (that should not make difference)
+
+Execution in Assembly
+
+Entry point for Kernel uncompressed - arch/arm/kernel/head.S
+
+    1. Read processor ID in coprocessor and obtain proc_info_list pointer
+    2. Lookup machine type based on mach-id passed by bootloader (R1), get the mach_desc pointer and save mach-id
+    3.Determine vailidity of ATAGS pointer (R2) and save
+    4.Setup minimal pagetable to get Kernel running on virtual address, also setup one-to-one mapping for the page that turns on MMU
+    5.Initialize TLB, caches, setup MMU to be turned on
+    6.Turn on MMU
+    7.Branch to start_kernel
+
+Execution in C
+
+C entry point - start_kernel() init/main.c
+
+    1.Disable IRQ local_irq_disable()
+    2.Print Linux banner
+    3.Arch specific setup setup_arch() (arch/arm/kernel/setup.c)
+       a- Using mach-id, get pointer to machine_desc (defined in board file)
+       b- Using ATAG physical pointer, obtain virtual address
+       c- Invoke machine specific fixup
+       d- Save & parse ATAGS parse_atags() (arch/arm/kernel/setup.c)
+       e- Parse early params parse_early_params
+       f- arm_memblock_init (arch/arm/mm/init.c)
+           1- Invoke machine specific reserve 
+       g- Setup pagetables paging_init (arch/arm/mm/mmu.c)
+            1-prepare_pagetable
+            2-Map memory banks
+            3-Map machine vectors devicemaps_init
+            4-Invoke machine specific map_io
+            5-Allocate zero page
+            6-bootmem_init (arch/arm/mm/init.c)
+        h-Install vectors early_trap_init (arch/arm/kernel/traps.c)
+        i-Invoke machine specific init_early
+    4.Build memory zone list build_all_zonelists() (mm/pagealloc.c)
+    5.Print Kernel command line
+    6.Parse early params
+    7.Parse commandline args parse_args (kernel/params.c)
+    8.pid hashtable initialization
+    9.Setup Kernel memory allocators mm_init
+        a-Mark free areas in memory & print memory details
+        b-Initialize page cache
+        c-Initialize vmalloc
+    10-Initialize scheduler sched_init
+    11-Disable preemption
+    12-Initialize RCU, radix tree
+    13-early_irq_init (kernel/irq/irqdesc.c)
+    14-Invoke machine specific init_irq
+    15-Initialize software timers, soft irq init_timers (kernel/timer.c), softirq_init (kernel/softirq.c)
+    16-Initialize clocksource & common timekeeping values timekeeping_init (kernel/time/timekeeping.c)
+    17-time_init (arch/arm/kernel/time.c)
+        a-Get machine specific timer
+        b-Invoke machine specific timer->init
+        c-sched_clock post init
+    18-Enable IRQ
+    19-Initialize console device (if console_initcall) console_init (drivers/tty/tty_io.c)
+    20-kmem_leak_init (mm/kmemleak.c)
+    21-Allocate per_cpu pagesets setup_per_cpu_pageset (mm/pagealloc.c)
+    22-Initialize NUMA policy numa_policy_init (mm/mempolicy.c)
+    23-calibrate_delay (init/calibrate.c)
+    24-Initialize pid map pidmap_init (kernel/pid.c)
+    25-Initialize anonymous vma anon_vma_init (mm/rmap.c)
+    26-Initialize init process structure fork_init (kernel/fork.c)
+    27-Initialize security framework security_init (security/security.c)
+    28-Initialize kdb kdb_init (kernel/debug/kdb/kdb_main.c)
+    29-Initialize caches for VFS vfs_caches_init (fs/dcache.c)
+    30-Initialize proc FS proc_root_init (fs/proc/root.c)
+    31-Initialize ftrace ftrace_init (kernel/trace/ftrace.c)
+    32-rest_init (in non-init section)
+        1-Spawn init process
+        2-Spawn kthreadd
+        3-Wait till kthreadd is setup
+        4-Enable preemption
+        5-schedule schedule (kernel/sched.c)
+        6-Disable preemption
+        7-cpu_idle (arch/arm/kernel/process.c)
+
+process - 1 (init process) kernel_init (init/main.c)
+
+    1-Wait till kthreadd is setup
+    2-do_basic_setup
+        a-Create usermode helper wq usermodehelper_init (kernel/kmod.c)
+        b-Initialize tmpfs init_tmpfs (mm/shmem.c)
+        c-Initialize driver model driver_init (drivers/base/init)
+        d-Call initcalls as per the order (machine specific init_machine would get called due to this) do_initcalls
+    3-prepare_namespace (init/do_mounts.c)
+        i-Load initrd initrd_load (init/do_mounts_initrd.c)
+            a-Identify decompressor method identify_ramdisk_image (init/do_mounts_initrd.c)
+            b-Create memory for uncompressed FS
+            c-Decompress FS and copy crd_load (init/do_mounts_rd)
+        ii-Mount root FS mount_root (init/do_mounts.c)
+    4-init_post (in non-init section)
+        a-Free memory in init section free_initmem (arch/arm/mm/init.c)
+        b-Replace process - 1 (a kernel thread) with userspace init process, by exec in kernel run_init_process
